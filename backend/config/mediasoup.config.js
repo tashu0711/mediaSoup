@@ -8,8 +8,8 @@ module.exports = {
   worker: {
     rtcMinPort: 10000,
     rtcMaxPort: 10100,
-    logLevel: 'warn',
-    logTags: ['info', 'ice', 'dtls', 'rtp', 'srtp', 'rtcp'],
+    logLevel: 'debug',
+    logTags: ['info', 'rtp', 'rtcp', 'rtx'],
   },
 
   // mediasoup Router settings

@@ -63,7 +63,19 @@ async function createConsumer(clientId, producerId, rtpCapabilities) {
     consumers.delete(clientId);
   });
 
-  console.log(`[consumer] created — clientId: ${clientId}, consumerId: ${consumer.id}`);
+  console.log(`[consumer] created — clientId: ${clientId}, consumerId: ${consumer.id}, paused: ${consumer.paused}`);
+
+  // Check if consumer receives any RTP from the producer
+  const statsTimer = setInterval(async () => {
+    if (consumer.closed) { clearInterval(statsTimer); return; }
+    const stats = await consumer.getStats();
+    stats.forEach(s => {
+      if (s.type === 'outbound-rtp') {
+        console.log(`[consumer] outbound-rtp — packets:${s.packetCount} bytes:${s.byteCount}`);
+      }
+    });
+    if (stats.length === 0) console.log('[consumer] getStats() empty');
+  }, 5000);
 
   return {
     id: consumer.id,

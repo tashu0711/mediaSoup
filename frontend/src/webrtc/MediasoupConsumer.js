@@ -14,7 +14,7 @@ export default function MediasoupConsumer({ token, onStream, onStats }) {
   const statsInterval = useRef(null);
 
   async function authFetch(path, options = {}) {
-    return fetch(`${BACKEND}${path}`, {
+    const res = await fetch(`${BACKEND}${path}`, {
       ...options,
       headers: {
         'Content-Type': 'application/json',
@@ -22,6 +22,7 @@ export default function MediasoupConsumer({ token, onStream, onStats }) {
         ...(options.headers || {}),
       },
     });
+    return res;
   }
 
   useEffect(() => {
@@ -83,8 +84,14 @@ export default function MediasoupConsumer({ token, onStream, onStats }) {
 
         // 6. Build MediaStream and pass to parent
         const stream = new MediaStream([consumer.track]);
+        console.log('[DEBUG] consumer.id:', consumer.id);
+        console.log('[DEBUG] consumer.kind:', consumer.kind);
+        console.log('[DEBUG] consumer.paused:', consumer.paused);
+        console.log('[DEBUG] track.readyState:', consumer.track.readyState);
+        console.log('[DEBUG] track.enabled:', consumer.track.enabled);
+        console.log('[DEBUG] stream.active:', stream.active);
         onStream(stream);
-        console.log('[MediasoupConsumer] Stream ready');
+        console.log('[MediasoupConsumer] Stream ready — onStream called');
 
         // 7. Collect stats every 2s
         statsInterval.current = setInterval(async () => {

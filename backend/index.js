@@ -41,7 +41,7 @@ app.post('/auth/login', (req, res) => {
 // ─── Mediasoup Signalling Routes ─────────────────────────────────────────────
 
 // Returns router RTP capabilities (needed by mediasoup-client)
-app.get('/rtpCapabilities', requireAuth, (req, res) => {
+app.get('/rtpCapabilities', (req, res) => {
   const { getRouter } = require('./mediasoup/worker');
   res.json({ rtpCapabilities: getRouter().rtpCapabilities });
 });
@@ -83,6 +83,32 @@ app.post('/consume', requireAuth, async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+// ─── MJPEG Video Stream ───────────────────────────────────────────────────────
+// Direct JPEG frame streaming — bypasses mediasoup RTP for Windows compatibility
+
+const mjpegClients = new Set();
+
+app.get('/video-stream', (req, res) => {
+  res.setHeader('Content-Type', 'multipart/x-mixed-replace; boundary=frame');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  mjpegClients.add(res);
+  req.on('close', () => mjpegClients.delete(res));
+});
+
+function broadcastMjpeg(jpegBuffer) {
+  for (const res of mjpegClients) {
+    try {
+      res.write(`--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpegBuffer.length}\r\n\r\n`);
+      res.write(jpegBuffer);
+      res.write('\r\n');
+    } catch (_) {
+      mjpegClients.delete(res);
+    }
+  }
+}
 
 // ─── STCP HTTP Fallback Route ─────────────────────────────────────────────────
 // Used when WebTransport is not available (HTTP localhost dev)
@@ -152,6 +178,7 @@ async function start() {
   // 5. Start loop engine — onFrame pushes JPEG into FFmpeg stdin
   const engine = createLoopEngine(videoBuffers, (frameBuffer) => {
     pushFrame(frameBuffer);
+    broadcastMjpeg(frameBuffer);
   });
 
   if (videoBuffers.A.length > 0) {

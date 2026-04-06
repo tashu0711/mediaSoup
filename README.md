@@ -1,27 +1,25 @@
 # mediasoup-binary-stream
 
-Real-time WebRTC video streaming system using mediasoup SFU with a custom binary control protocol (STCP).
-
-## Overview
-
-Pre-recorded videos (A/B/C) are streamed to browser clients over WebRTC using mediasoup as the SFU (Selective Forwarding Unit). Video frames are loaded into memory, pumped through FFmpeg for VP8/RTP encoding, and injected into mediasoup via a DirectTransport. Clients connect via a React frontend using mediasoup-client. A custom binary protocol (STCP) over TCP allows real-time playback control (play, pause, switch, seek, speed). State is persisted in Upstash Redis.
+Real-time video streaming system with WebRTC (mediasoup SFU), binary control protocol (STCP), JWT auth, and Upstash Redis state management.
 
 ## Architecture
 
 ```
 frames/ (JPEG)
     └── loopEngine (30fps)
-            └── FFmpeg (image2pipe → VP8/RTP)
-                    └── dgram UDP relay (port 5004)
-                            └── mediasoup DirectTransport → Producer
-                                        └── WebRTC Consumer → Browser
+            ├── FFmpeg → VP8/RTP → mediasoup PlainTransport → WebRTC Consumer → Browser
+            └── MJPEG HTTP stream → browser <img> (direct fallback)
 ```
+
+> **Windows note:** mediasoup's worker UDP socket does not bind reliably on Windows 11.
+> The MJPEG fallback stream (`/video-stream`) delivers live video directly over HTTP in that case.
+> On Linux/Mac/WSL2 the full WebRTC pipeline works without the fallback.
 
 ## Stack
 
 | Layer | Technology |
 |---|---|
-| SFU | mediasoup v3 |
+| SFU | mediasoup v3 (WebRTC) |
 | Backend | Node.js + Express |
 | Frontend | React (Vite) + mediasoup-client |
 | Video encoding | FFmpeg (libvpx VP8) |
@@ -31,11 +29,17 @@ frames/ (JPEG)
 
 ## Quick Start
 
-### 1. Prerequisites (Windows)
+### 1. Prerequisites
 
-Install [Visual Studio Build Tools 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) with **"Desktop development with C++"** (required for mediasoup native build).
+**FFmpeg** — install via winget (Windows):
+```bash
+winget install Gyan.FFmpeg
+```
+Or download from https://ffmpeg.org/download.html and set `FFMPEG_PATH` in `backend/.env`.
 
-Install FFmpeg and note the path (set `FFMPEG_PATH` in `.env` if not default).
+**Node.js** v18+ required. mediasoup v3 also requires **Visual Studio Build Tools** on Windows:
+- Download [VS Build Tools 2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022)
+- Select **"Desktop development with C++"**
 
 ### 2. Place your videos
 ```
@@ -48,17 +52,16 @@ videos/C.mp4
 ```bash
 bash scripts/extractFrames.sh
 ```
-This creates `frames/A/`, `frames/B/`, `frames/C/` with JPEG frames.
+Creates `frames/A/`, `frames/B/`, `frames/C/` with JPEG frames at 30fps.
 
 ### 4. Configure environment
 
 Edit `backend/.env`:
 ```env
-PORT=3000
 JWT_SECRET=your_secret_here
 UPSTASH_REDIS_REST_URL=https://...
 UPSTASH_REDIS_REST_TOKEN=...
-FFMPEG_PATH=C:\path\to\ffmpeg.exe   # optional, if not in PATH
+FFMPEG_PATH=C:\path\to\ffmpeg.exe    # Windows only
 ```
 
 ### 5. Install dependencies
@@ -79,18 +82,19 @@ cd backend
 npm run dev
 
 # Terminal 2 — Frontend
-cd ../frontend
+cd frontend
 npm run dev
 ```
 
-- Backend API: http://localhost:3000
-- Frontend: http://localhost:5173
+- Backend API + video stream: `http://localhost:3000`
+- Frontend: `http://localhost:5173`
+- Direct video stream: `http://localhost:3000/video-stream`
 
-Login with any username + password — demo auth generates a JWT for the session.
+Login with any username + password — demo auth accepts any credentials and returns a JWT.
 
 ## Binary Protocol (STCP)
 
-Custom TCP protocol with msgpack-encoded payloads and a 4-byte big-endian length prefix.
+Custom TCP protocol over port 4000. Payload encoded with msgpack, framed with 4-byte big-endian length prefix. Falls back to HTTP POST `/stcp/command` when WebTransport is unavailable.
 
 | Action    | Code | Value field        |
 |-----------|------|--------------------|
@@ -101,16 +105,27 @@ Custom TCP protocol with msgpack-encoded payloads and a 4-byte big-endian length
 | SEEK      | 5    | frame index        |
 | SET_SPEED | 6    | multiplier (float) |
 
-Falls back to HTTP POST `/stcp/command` when WebTransport is unavailable (e.g. localhost dev).
-
 ## Redis Keys (Upstash)
 
 - `stream:state` — current videoId, frame index, speed, play/pause status
 - `stream:analytics` — rolling list of last 100 analytics snapshots
 
-## Key Implementation Notes
+## API Endpoints
 
-- **DirectTransport** is used instead of PlainTransport to work around a Windows 11 UDP socket binding issue in the mediasoup worker process.
-- A Node.js `dgram` socket binds to port 5004, receives FFmpeg RTP packets, and injects them into mediasoup via `producer.send()`.
-- React StrictMode is disabled to prevent double-invocation of the WebRTC setup effect.
-- VP8 codec with `rtcpFeedback` (nack, pli, goog-remb) for proper browser interop.
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/auth/login` | — | Get JWT token |
+| GET | `/rtpCapabilities` | — | mediasoup router codec info |
+| POST | `/createTransport` | ✓ | Create WebRTC receive transport |
+| POST | `/connectTransport` | ✓ | Connect transport (DTLS handshake) |
+| POST | `/consume` | ✓ | Create mediasoup consumer |
+| GET | `/video-stream` | — | MJPEG live video stream |
+| POST | `/stcp/command` | ✓ | Binary command fallback (HTTP) |
+| GET | `/state` | ✓ | Current stream state from Redis |
+| GET | `/analytics` | ✓ | Last 100 analytics snapshots |
+
+## Known Issues
+
+- **Windows + mediasoup PlainTransport**: mediasoup worker does not bind UDP sockets on Windows 11. The MJPEG fallback at `/video-stream` is used instead for actual video display.
+- **WebTransport**: Requires HTTPS — not available on localhost. App automatically falls back to HTTP POST for STCP commands.
+- **React DevTools warning**: Informational only, not an error.
